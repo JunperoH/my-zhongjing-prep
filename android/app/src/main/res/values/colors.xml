@@ -1,0 +1,9 @@
+<resources>
+    <color name="paper">#F5F2EA</color>
+    <color name="ink">#17211D</color>
+    <color name="green">#1F5D4D</color>
+    <color name="green_dark">#16463B</color>
+    <color name="coral">#E36F47</color>
+    <color name="mustard">#F4C95D</color>
+    <color name="card">#FFFDF7</color>
+</resources>
