@@ -1,6 +1,7 @@
 package com.steady.economist;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -151,26 +152,34 @@ public class MainActivity extends Activity {
         LinearLayout body = scrollBody();
         LocalDate today = LocalDate.now();
         LocalDate exam = repository.getExamDate();
-        int studyDay = StudyData.studyDay(today);
-        StudyData.WeekPlan week = StudyData.currentWeek(today);
+        LocalDate planStart = repository.getPlanStart();
+        StudyData.AdaptivePlan plan = StudyData.planFor(today, planStart, exam);
+        int studyDay = plan.studyDay;
+        int planWeek = Math.max(1, (Math.max(studyDay, 1) - 1) / 7 + 1);
         long daysLeft = Math.max(0, ChronoUnit.DAYS.between(today, exam));
 
         LinearLayout hero = card(GREEN_DARK, 22);
         hero.setPadding(dp(20), dp(20), dp(20), dp(18));
         body.addView(hero, cardParams(0, 0, 0, 14));
         String dayText = studyDay == 0 ? "明天 Day 01" : String.format(Locale.CHINA, "Day %02d", studyDay);
-        TextView dayBadge = label(dayText + " · 第" + week.week + "周 · " + week.phase, 11, INK, Typeface.BOLD);
+        TextView dayBadge = label(dayText + " · 第" + planWeek + "周 · " + plan.phase, 11, INK, Typeface.BOLD);
         dayBadge.setPadding(dp(10), dp(6), dp(10), dp(6));
         dayBadge.setBackground(round(MUSTARD, 20, 0));
         hero.addView(dayBadge, wrap());
         hero.addView(spacer(14));
         hero.addView(label("距离考试还有", 15, Color.rgb(204, 224, 215), Typeface.NORMAL));
         hero.addView(label(daysLeft + " 天", 48, Color.WHITE, Typeface.BOLD));
-        hero.addView(label("第一轮全部学过，第二轮真正掌握。", 13, Color.rgb(204, 224, 215), Typeface.NORMAL));
+        hero.addView(label(plan.tooLate
+            ? "连应急计划都来不及了，建议调整考试日期。"
+            : plan.cram
+                ? "时间不足，还是抱佛脚吧：高频、公式、真题优先。"
+                : "第一轮全部学过，第二轮真正掌握。",
+            13, Color.rgb(204, 224, 215), Typeface.NORMAL));
         hero.addView(spacer(18));
-        int progress = Math.max(0, Math.min(100, Math.round(studyDay * 100f / StudyData.TOTAL_STUDY_DAYS)));
+        int progress = Math.max(0, Math.min(100,
+            Math.round(studyDay * 100f / Math.max(plan.totalDays, 1))));
         LinearLayout progressHeader = hbox();
-        progressHeader.addView(label("106天备考进度", 11, Color.WHITE, Typeface.BOLD), weight());
+        progressHeader.addView(label(plan.totalDays + "天动态备考进度 · 本机计算", 11, Color.WHITE, Typeface.BOLD), weight());
         progressHeader.addView(label(progress + "%", 12, MUSTARD, Typeface.BOLD));
         hero.addView(progressHeader, matchWrap());
         ProgressBar progressBar = progress(progress, MUSTARD);
@@ -189,8 +198,30 @@ public class MainActivity extends Activity {
         changeDate.setOnClickListener(view -> pickExamDate(exam));
         examCard.addView(changeDate);
 
-        sectionTitle(body, "今日清单", "完成一项，勾掉一项");
-        List<StudyData.Task> tasks = StudyData.tasksFor(today);
+        if (plan.tooLate) {
+            LinearLayout warning = card(Color.rgb(255, 224, 218), 15);
+            warning.setPadding(dp(16), dp(14), dp(16), dp(14));
+            warning.addView(label("连应急计划都来不及了", 18, Color.rgb(145, 45, 28), Typeface.BOLD));
+            warning.addView(label("应急计划至少需要" + StudyData.MIN_CRAM_DAYS + "天；当前只有"
+                + plan.totalDays + "天。建议调整考试日期；若仍参加，只保留临考抢救清单。",
+                11, Color.rgb(145, 45, 28), Typeface.NORMAL));
+            body.addView(warning, cardParams(0, 0, 0, 14));
+        } else if (plan.cram) {
+            LinearLayout warning = card(Color.rgb(255, 239, 210), 15);
+            warning.setPadding(dp(16), dp(14), dp(16), dp(14));
+            warning.addView(label("还是抱佛脚吧", 18, Color.rgb(145, 82, 20), Typeface.BOLD));
+            warning.addView(label("完整计划至少需要" + StudyData.MIN_PLAN_DAYS + "天；当前只有"
+                + plan.totalDays + "天，已切换为高频考点、公式和真题优先的应急计划。",
+                11, Color.rgb(145, 82, 20), Typeface.NORMAL));
+            body.addView(warning, cardParams(0, 0, 0, 14));
+        }
+
+        sectionTitle(body, "今日清单", plan.tooLate
+            ? "不再排完整计划，只保留临考抢救清单"
+            : plan.cram
+                ? "高频、公式和真题优先"
+                : "工作日标准负荷、周五减量、周末加量");
+        List<StudyData.Task> tasks = plan.tasks;
         for (StudyData.Task task : tasks) body.addView(taskCard(task), cardParams(0, 0, 0, 10));
 
         sectionTitle(body, "专注计时", "25分钟只做一件事");
@@ -271,7 +302,7 @@ public class MainActivity extends Activity {
 
     private View chaptersScreen() {
         LinearLayout body = scrollBody();
-        sectionTitle(body, "49章知识地图", "点击章节展开重要考点");
+        sectionTitle(body, "49章知识地图", "查看建议时长、学习类型与关联主体");
 
         LinearLayout tabs = hbox();
         Button basis = smallButton("经济基础 37章", chapterSubject.equals(StudyData.BASIS) ? GREEN : CARD,
@@ -395,7 +426,8 @@ public class MainActivity extends Activity {
             bullet.setPadding(0, dp(6), 0, 0);
             details.addView(bullet);
         }
-        String advice = chapter.priority.equals("核心计算") ? "建议：公式默写＋典型题三刷" : "建议：理解框架＋章节题＋1·3·7复习";
+        String advice = "建议 " + chapter.minutes + " 分钟｜" + chapter.mode
+            + "\n关联主体：" + chapter.entities + "｜完成后按1·3·7天复习";
         TextView adviceText = label(advice, 10, INK, Typeface.BOLD);
         adviceText.setPadding(dp(10), dp(9), dp(10), dp(9));
         adviceText.setBackground(round(PAPER, 8, 0));
@@ -411,17 +443,19 @@ public class MainActivity extends Activity {
 
     private View roadmapScreen() {
         LinearLayout body = scrollBody();
-        sectionTitle(body, "106天路线图", "Day 1固定为8月1日");
         LocalDate today = LocalDate.now();
-        StudyData.WeekPlan current = StudyData.currentWeek(today);
+        StudyData.AdaptivePlan plan = StudyData.planFor(
+            today, repository.getPlanStart(), repository.getExamDate());
+        sectionTitle(body, plan.totalDays + "天动态路线图",
+            "工作日标准负荷、周五减量、周末加量；全程本机离线计算");
         LinearLayout phases = card(GREEN_DARK, 18);
         phases.setPadding(dp(16), dp(15), dp(16), dp(15));
         phases.addView(label("四阶段出口", 11, MUSTARD, Typeface.BOLD));
-        phases.addView(label("Day 1—51  学完49章\nDay 52—79  专题正确率80%\nDay 80—93  真题稳定90+\nDay 94—106  双科冲击100", 14, Color.WHITE, Typeface.BOLD));
+        phases.addView(label(plan.phaseSummary(), 14, Color.WHITE, Typeface.BOLD));
         body.addView(phases, cardParams(0, 0, 0, 16));
 
         for (StudyData.WeekPlan week : StudyData.WEEKS) {
-            boolean active = week.week == current.week;
+            boolean active = week.week == plan.referenceWeek;
             LinearLayout block = card(active ? GREEN_SOFT : CARD, 15);
             block.setPadding(dp(16), dp(15), dp(16), dp(15));
             LinearLayout heading = hbox();
@@ -431,7 +465,7 @@ public class MainActivity extends Activity {
             badge.setBackground(round(active ? GREEN : PAPER, 22, 0));
             heading.addView(badge);
             LinearLayout title = vbox();
-            title.addView(label(week.start.getMonthValue() + "." + week.start.getDayOfMonth() + "—" + week.end.getMonthValue() + "." + week.end.getDayOfMonth() + " · " + week.days, 10, MUTED, Typeface.NORMAL));
+            title.addView(label("内容批次 W" + String.format(Locale.CHINA, "%02d", week.week) + " · 按目标日动态映射", 10, MUTED, Typeface.NORMAL));
             title.addView(label(week.phase, 14, INK, Typeface.BOLD));
             LinearLayout.LayoutParams titleParams = weight();
             titleParams.leftMargin = dp(10);
@@ -599,9 +633,30 @@ public class MainActivity extends Activity {
 
     private void pickExamDate(LocalDate current) {
         DatePickerDialog dialog = new DatePickerDialog(this, (picker, year, month, day) -> {
-            repository.setExamDate(LocalDate.of(year, month + 1, day));
+            LocalDate selected = LocalDate.of(year, month + 1, day);
+            repository.setExamDate(selected);
+            long availableDays = Math.max(0,
+                ChronoUnit.DAYS.between(repository.getPlanStart(), selected));
+            if (availableDays < StudyData.MIN_CRAM_DAYS) {
+                new AlertDialog.Builder(this)
+                    .setTitle("连应急计划都来不及了")
+                    .setMessage("应急计划至少需要" + StudyData.MIN_CRAM_DAYS + "天；当前只有"
+                        + availableDays + "天。\n\n建议调整考试日期；若仍参加，只保留临考抢救清单。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            } else if (availableDays < StudyData.MIN_PLAN_DAYS) {
+                new AlertDialog.Builder(this)
+                    .setTitle("复习时间太短")
+                    .setMessage("完整复习至少需要" + StudyData.MIN_PLAN_DAYS + "天；当前只有"
+                        + availableDays + "天，还是抱佛脚吧。\n\n已切换为高频考点、公式和真题优先的应急计划。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            } else {
+                Toast.makeText(this, "计划已按考试日期在本机重新计算", Toast.LENGTH_SHORT).show();
+            }
             showScreen(TODAY);
         }, current.getYear(), current.getMonthValue() - 1, current.getDayOfMonth());
+        dialog.getDatePicker().setMinDate(System.currentTimeMillis() + 24 * 60 * 60 * 1000L);
         dialog.show();
     }
 

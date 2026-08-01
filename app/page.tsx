@@ -37,15 +37,38 @@ type Chapter = {
   points: string[];
 };
 
+type ChapterProfile = {
+  minutes: number;
+  mode: string;
+  entities: string;
+};
+
+type PhaseName = "系统学习" | "强化巩固" | "真题模考" | "冲刺" | "抱佛脚" | "临考抢救";
+
+type AdaptivePlan = {
+  totalDays: number;
+  studyDay: number;
+  phase: PhaseName;
+  phaseIndex: number;
+  phaseDay: number;
+  phaseDays: [number, number, number, number];
+  referenceWeek: number;
+  cram: boolean;
+  tooLate: boolean;
+  tasks: StudyTask[];
+};
+
 const STUDY_START = new Date("2026-08-01T00:00:00+08:00");
-const STUDY_END = new Date("2026-11-14T23:59:59+08:00");
 const TOTAL_STUDY_DAYS = 106;
+const MIN_PLAN_DAYS = 75;
+const MIN_CRAM_DAYS = 21;
 
 const STORAGE = {
   checks: "zjjjs-study-checks",
   logs: "zjjjs-study-logs",
   notes: "zjjjs-weak-notes",
   exam: "zjjjs-exam-date",
+  planStart: "zjjjs-plan-start",
 };
 
 const subjectMeta = {
@@ -268,11 +291,273 @@ const weeklyPlan = [
   },
 ];
 
-const phaseRanges = [
-  { name: "系统学习", weeks: "Day 1—51", note: "49章全部学完" },
-  { name: "强化巩固", weeks: "Day 52—79", note: "专题正确率80%" },
-  { name: "真题模考", weeks: "Day 80—93", note: "成绩稳定90+" },
-  { name: "冲刺", weeks: "Day 94—106", note: "双科冲击100" },
+const chapterMinuteOverrides: Record<string, number> = {
+  "basis-2": 120,
+  "basis-3": 105,
+  "basis-7": 120,
+  "basis-14": 120,
+  "basis-18": 105,
+  "basis-20": 105,
+  "basis-24": 105,
+  "basis-25": 105,
+  "basis-26": 105,
+  "basis-27": 120,
+  "basis-29": 105,
+  "basis-31": 135,
+  "basis-34": 105,
+  "basis-35": 120,
+  "basis-36": 105,
+  "basis-37": 105,
+  "building-1": 105,
+  "building-2": 180,
+  "building-3": 120,
+  "building-4": 180,
+  "building-5": 180,
+  "building-6": 135,
+  "building-7": 135,
+  "building-8": 105,
+  "building-9": 105,
+  "building-10": 105,
+  "building-11": 90,
+  "building-12": 105,
+};
+
+const partProfiles: Record<string, Omit<ChapterProfile, "minutes">> = {
+  经济学基础: { mode: "理解＋图形＋计算", entities: "消费者、生产者与政府" },
+  财政: { mode: "制度对比＋主体程序", entities: "财政部门、税务机关与各级政府" },
+  货币与金融: { mode: "工具辨析＋传导链条", entities: "中央银行、商业银行与监管机构" },
+  统计: { mode: "公式理解＋指标辨析", entities: "调查者、总体、样本与数据使用者" },
+  会计: { mode: "规则理解＋报表计算", entities: "会计主体、管理者与报表使用者" },
+  法律: { mode: "权利义务＋主体程序", entities: "权利人、合同当事人与公司主体" },
+  市场与投资: { mode: "案例理解＋投资计算", entities: "投资人、建设单位与市场参与方" },
+  工程管理: { mode: "主体程序＋计算案例", entities: "建设、施工、监理与招投标主体" },
+  现代建造: { mode: "框架指标＋场景应用", entities: "建设、设计、施工与运维主体" },
+};
+
+const firstPassBatches = [
+  { start: 1, end: 9, chapters: ["basis-1", "basis-2", "building-1", "basis-3", "building-2", "basis-4", "basis-5"] },
+  { start: 10, end: 16, chapters: ["basis-6", "basis-7", "building-3", "basis-8", "basis-9", "basis-10"] },
+  { start: 17, end: 23, chapters: ["basis-11", "basis-12", "building-4", "basis-13", "basis-14", "basis-15"] },
+  { start: 24, end: 30, chapters: ["basis-16", "building-5", "basis-17", "basis-18", "building-6", "basis-19", "basis-20"] },
+  { start: 31, end: 37, chapters: ["basis-21", "building-7", "basis-22", "basis-23", "building-8", "basis-24", "basis-25"] },
+  { start: 38, end: 44, chapters: ["basis-26", "building-9", "basis-27", "basis-28", "building-10", "basis-29", "basis-30", "basis-31"] },
+  { start: 45, end: 51, chapters: ["basis-32", "building-11", "basis-33", "basis-34", "building-12", "basis-35", "basis-36", "basis-37"] },
+] as const;
+
+function chapterKey(chapter: Chapter) {
+  return `${chapter.subject}-${chapter.number}`;
+}
+
+function chapterProfile(chapter: Chapter): ChapterProfile {
+  const defaultMinutes =
+    chapter.priority === "核心计算"
+      ? 150
+      : chapter.priority === "高频"
+        ? 90
+        : 75;
+  const partProfile = partProfiles[chapter.part];
+  return {
+    minutes:
+      chapterMinuteOverrides[chapterKey(chapter)] ??
+      defaultMinutes + (chapter.subject === "building" ? 15 : 0),
+    mode:
+      chapter.priority === "核心计算"
+        ? "公式推导＋计算训练＋场景判断"
+        : partProfile.mode,
+    entities: partProfile.entities,
+  };
+}
+
+function chapterLabel(chapter: Chapter) {
+  return `${chapter.subject === "basis" ? "经济基础" : "专业"}第${chapter.number}章`;
+}
+
+function dateAtPlanDay(start: Date, studyDay: number) {
+  const date = new Date(start);
+  date.setDate(date.getDate() + studyDay - 1);
+  return date;
+}
+
+function baseCapacityForDate(date: Date) {
+  const weekday = date.getDay();
+  if (weekday === 0 || weekday === 6) return 210;
+  if (weekday === 5) return 90;
+  return 120;
+}
+
+function scaledBatchRanges(firstPassDays: number) {
+  let previousEnd = 0;
+  return firstPassBatches.map((batch, index) => {
+    const remainingBatches = firstPassBatches.length - index - 1;
+    const proportionalEnd = Math.round((batch.end / 51) * firstPassDays);
+    const end =
+      index === firstPassBatches.length - 1
+        ? firstPassDays
+        : Math.max(
+            previousEnd + 1,
+            Math.min(firstPassDays - remainingBatches, proportionalEnd),
+          );
+    const range = { start: previousEnd + 1, end };
+    previousEnd = end;
+    return range;
+  });
+}
+
+function buildFirstPassSchedule(
+  firstPassDays = 51,
+  planStart = STUDY_START,
+  signature = "106",
+) {
+  const scheduleBatches =
+    firstPassDays < 51
+      ? [{ start: 1, end: firstPassDays, chapters: firstPassBatches.flatMap((batch) => batch.chapters) }]
+      : [...firstPassBatches];
+  const batchRanges =
+    firstPassDays < 51
+      ? [{ start: 1, end: firstPassDays }]
+      : scaledBatchRanges(firstPassDays);
+  const batchStates = scheduleBatches.map((batch) =>
+    batch.chapters.map((key) => {
+      const chapter = chapterCatalog.find((item) => chapterKey(item) === key);
+      if (!chapter) throw new Error(`缺少章节：${key}`);
+      return { chapter, assigned: 0, segment: 0 };
+    }),
+  );
+  const schedule = new Map<number, StudyTask[]>();
+  const completed: Array<{ chapter: Chapter; day: number }> = [];
+
+  for (let studyDay = 1; studyDay <= firstPassDays; studyDay += 1) {
+    const batchIndex = batchRanges.findIndex(
+      (range) => studyDay >= range.start && studyDay <= range.end,
+    );
+    const batchRange = batchRanges[batchIndex];
+    const states = batchStates[batchIndex];
+    let cursor = states.findIndex(
+      (state) => state.assigned < chapterProfile(state.chapter).minutes,
+    );
+    if (cursor < 0) cursor = states.length;
+    const due = completed.filter(({ day }) => [1, 3, 7].includes(studyDay - day));
+    const reviewMinutes = due.length ? 15 : 0;
+    const batchMinutes = states.reduce(
+      (sum, state) => sum + chapterProfile(state.chapter).minutes,
+      0,
+    );
+    let batchBaseCapacity = 0;
+    for (let day = batchRange.start; day <= batchRange.end; day += 1) {
+      batchBaseCapacity += baseCapacityForDate(dateAtPlanDay(planStart, day));
+    }
+    const batchDayCount = batchRange.end - batchRange.start + 1;
+    const intensity =
+      firstPassDays >= 51
+        ? 1
+        : Math.max(
+            1,
+            ((batchMinutes + batchDayCount * 20) * 1.12) / batchBaseCapacity,
+          );
+    const dayCapacity =
+      Math.ceil(
+        (baseCapacityForDate(dateAtPlanDay(planStart, studyDay)) * intensity) /
+          5,
+      ) * 5;
+    let remaining = dayCapacity - reviewMinutes;
+    const tasks: StudyTask[] = [];
+
+    while (cursor < states.length && remaining >= 25) {
+      const state = states[cursor];
+      const profile = chapterProfile(state.chapter);
+      const chapterRemaining = profile.minutes - state.assigned;
+      let minutes = Math.min(75, chapterRemaining, remaining);
+      const remainderAfter = chapterRemaining - minutes;
+      if (remainderAfter > 0 && remainderAfter < 25) {
+        const adjusted = chapterRemaining - 25;
+        if (adjusted >= 25 && adjusted <= remaining) minutes = adjusted;
+        else break;
+      }
+      if (minutes < 25) break;
+
+      const pointStart = Math.floor(
+        (state.assigned * state.chapter.points.length) / profile.minutes,
+      );
+      state.assigned += minutes;
+      state.segment += 1;
+      const completedNow = state.assigned === profile.minutes;
+      const pointEnd = Math.max(
+        pointStart + 1,
+        Math.ceil((state.assigned * state.chapter.points.length) / profile.minutes),
+      );
+      const suffix =
+        state.segment === 1 && completedNow
+          ? ""
+          : state.segment === 1
+            ? "（上）"
+            : completedNow
+              ? "（收尾）"
+              : "（续）";
+      tasks.push({
+        id: `p${signature}-d${studyDay}-${chapterKey(state.chapter)}-u${state.segment}`,
+        subject: state.chapter.subject,
+        title: `${chapterLabel(state.chapter)} ${state.chapter.title}${suffix}`,
+        detail: `${profile.mode}｜关联主体：${profile.entities}｜${state.chapter.points.slice(pointStart, pointEnd).join("；")}`,
+        minutes,
+      });
+      remaining -= minutes;
+      if (completedNow) {
+        completed.push({ chapter: state.chapter, day: studyDay });
+        cursor += 1;
+      }
+    }
+
+    if (due.length) {
+      const subjects = new Set(due.map(({ chapter }) => chapter.subject));
+      tasks.push({
+        id: `p${signature}-d${studyDay}-spaced-review`,
+        subject: subjects.size === 1 ? due[0].chapter.subject : "basis",
+        title: `1·3·7 回顾：${due.map(({ chapter }) => chapterLabel(chapter)).join("、")}`,
+        detail: "闭书复述框架，再核对主体、条件、程序和公式场景",
+        minutes: reviewMinutes,
+      });
+    }
+
+    if (remaining >= 20) {
+      const anchor = tasks.find((task) => task.id.includes("-u"));
+      tasks.push({
+        id: `p${signature}-d${studyDay}-practice`,
+        subject: anchor?.subject ?? "basis",
+        title: cursor < states.length ? "当日章节题巩固" : "本周章节查漏补缺",
+        detail:
+          cursor < states.length
+            ? "完成对应章节题，记录错因而不是抄题"
+            : "对照本周章节清单补齐薄弱点，未掌握内容进入错题回炉",
+        minutes: Math.min(remaining, 40),
+      });
+    }
+
+    schedule.set(studyDay, tasks);
+    if (
+      studyDay === batchRange.end &&
+      states.some(
+        (state) => state.assigned !== chapterProfile(state.chapter).minutes,
+      )
+    ) {
+      throw new Error(
+        firstPassDays < 51
+          ? "压缩计划未能在首轮期限内完成全部章节"
+          : `第${batchIndex + 1}周章节未能按时完成`,
+      );
+    }
+  }
+
+  if (completed.length !== chapterCatalog.length) {
+    throw new Error(`第一轮章节未能在 Day ${firstPassDays} 前完成`);
+  }
+  return schedule;
+}
+
+const phaseDefinitions = [
+  { name: "系统学习" as const, note: "49章全部学完" },
+  { name: "强化巩固" as const, note: "专题正确率80%" },
+  { name: "真题模考" as const, note: "成绩稳定90+" },
+  { name: "冲刺" as const, note: "双科冲击100" },
 ];
 
 function pad(value: number) {
@@ -283,193 +568,295 @@ function localDateString(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function getCurrentWeek(now: Date) {
-  const date = localDateString(now);
-  const matched = weeklyPlan.find(
-    (item) => date >= item.start && date <= item.end,
-  );
-  if (matched) return matched.week;
-  return date < weeklyPlan[0].start ? 1 : 15;
+function parseLocalDate(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
 }
 
-function getStudyDay(now: Date) {
-  if (now < STUDY_START) return 0;
-  if (now > STUDY_END) return TOTAL_STUDY_DAYS;
-  return Math.floor((now.getTime() - STUDY_START.getTime()) / 86400000) + 1;
+function calendarDaysBetween(start: Date, end: Date) {
+  const startUtc = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
+  const endUtc = Date.UTC(end.getFullYear(), end.getMonth(), end.getDate());
+  return Math.floor((endUtc - startUtc) / 86400000);
 }
 
-function getDailyTasks(now: Date, week: number): StudyTask[] {
-  const day = now.getDay();
-  const plan = weeklyPlan[week - 1];
+function allocatePhaseDays(totalDays: number): [number, number, number, number] {
+  const firstPass = Math.round((totalDays * 51) / TOTAL_STUDY_DAYS);
+  const reinforcement = Math.round((totalDays * 28) / TOTAL_STUDY_DAYS);
+  const mock = Math.round((totalDays * 14) / TOTAL_STUDY_DAYS);
+  return [firstPass, reinforcement, mock, totalDays - firstPass - reinforcement - mock];
+}
 
-  if (now < new Date("2026-08-01T00:00:00+08:00")) {
-    return [
-      {
-        id: "launch-outline",
-        subject: "basis",
-        title: "浏览两科教材目录",
-        detail: "标记熟悉、陌生和计算类章节",
-        minutes: 35,
-      },
-      {
-        id: "launch-test",
-        subject: "building",
-        title: "完成一次摸底小测",
-        detail: "不用在意分数，只定位薄弱点",
-        minutes: 45,
-      },
-      {
-        id: "launch-system",
-        subject: "basis",
-        title: "准备错题与公式记录",
-        detail: "只记错因、公式场景和易混项",
-        minutes: 25,
-      },
-    ];
+function dynamicPhaseRanges(phaseDays: [number, number, number, number]) {
+  let cursor = 1;
+  return phaseDefinitions.map((phase, index) => {
+    const start = cursor;
+    const end = cursor + phaseDays[index] - 1;
+    cursor = end + 1;
+    return { ...phase, weeks: `Day ${start}—${end}` };
+  });
+}
+
+function cramTasks(now: Date, signature: string): StudyTask[] {
+  const weekday = now.getDay();
+  const weekend = weekday === 0 || weekday === 6;
+  const friday = weekday === 5;
+  const primaryBuilding = weekday === 0 || weekday === 2 || weekday === 4;
+  const primary: SubjectKey = primaryBuilding ? "building" : "basis";
+  const secondary: SubjectKey = primaryBuilding ? "basis" : "building";
+  const mainMinutes = weekend ? 90 : friday ? 50 : 70;
+  const reviewMinutes = weekend ? 75 : friday ? 30 : 45;
+  const tasks: StudyTask[] = [
+    {
+      id: `cram-${signature}-${localDateString(now)}-main`,
+      subject: primary,
+      title: primaryBuilding ? "专业课高频计算与程序速攻" : "经济基础高频考点速攻",
+      detail: "只抓高频章节、必背主体期限和最常考公式，不再追求完整覆盖",
+      minutes: mainMinutes,
+    },
+    {
+      id: `cram-${signature}-${localDateString(now)}-review`,
+      subject: secondary,
+      title: "真题错项与公式清单回炉",
+      detail: "先做近年真题，再按错因回看对应考点；不会的内容当天闭环",
+      minutes: reviewMinutes,
+    },
+  ];
+  if (weekend) {
+    tasks.push({
+      id: `cram-${signature}-${localDateString(now)}-mock`,
+      subject: primary,
+      title: "限时半套卷或案例串练",
+      detail: "用考试节奏训练取舍，完成后只复盘高价值错误",
+      minutes: 45,
+    });
   }
+  return tasks;
+}
 
-  if (localDateString(now) === "2026-08-01") {
-    return [
-      {
-        id: "day1-basis-1",
-        subject: "basis",
-        title: "第1章 社会主义基本经济制度",
-        detail: "精读框架＋章节题20道，重点区分三项基本制度",
-        minutes: 75,
-      },
-      {
-        id: "day1-basis-2",
-        subject: "basis",
-        title: "第2章 供需与均衡价格（上）",
-        detail: "掌握曲线移动与均衡价格，弹性计算留到Day 2",
-        minutes: 70,
-      },
-      {
-        id: "day1-building-1",
-        subject: "building",
-        title: "专业第1章 建筑与房地产市场（上）",
-        detail: "梳理市场主体、运行机制与建设实施模式",
-        minutes: 55,
-      },
-    ];
-  }
+function lastResortTasks(now: Date, signature: string): StudyTask[] {
+  return [
+    {
+      id: `last-resort-${signature}-${localDateString(now)}-mock`,
+      subject: "basis",
+      title: "先做一套近年真题，判断是否继续参考",
+      detail: "严格计时，只确认当前分数、题型和最明显短板；不再制定完整章节计划",
+      minutes: 140,
+    },
+    {
+      id: `last-resort-${signature}-${localDateString(now)}-list`,
+      subject: "building",
+      title: "只保留公式、主体期限与高频错项",
+      detail: "如果仍决定参加，只看能直接换分的清单；建议优先调整考试日期",
+      minutes: 45,
+    },
+  ];
+}
 
+function reinforcementTasks(
+  studyDay: number,
+  weekday: number,
+  plan: (typeof weeklyPlan)[number],
+): StudyTask[] {
+  const id = `d${studyDay}`;
   const templates: Record<number, StudyTask[]> = {
     1: [
-      {
-        id: `w${week}-mon-basis`,
-        subject: "basis",
-        title: plan.basis,
-        detail: "新课60分钟＋章节题20道",
-        minutes: 100,
-      },
-      {
-        id: `w${week}-mon-review`,
-        subject: "building",
-        title: "复习上周专业课错题",
-        detail: "只看错因，再做一遍",
-        minutes: 20,
-      },
+      { id: `${id}-basis-topic`, subject: "basis", title: plan.basis, detail: "按知识链重组考点，先闭书输出再做专题题", minutes: 90 },
+      { id: `${id}-building-recall`, subject: "building", title: "专业课1·3·7回顾", detail: "核对公式场景、单位和责任主体", minutes: 30 },
     ],
     2: [
-      {
-        id: `w${week}-tue-building`,
-        subject: "building",
-        title: plan.building,
-        detail: "新课60分钟＋章节题20道",
-        minutes: 100,
-      },
-      {
-        id: `w${week}-tue-recall`,
-        subject: "basis",
-        title: "经济基础3日回顾",
-        detail: "闭书复述框架和关键词",
-        minutes: 20,
-      },
+      { id: `${id}-building-topic`, subject: "building", title: plan.building, detail: "案例拆解＋计算或程序题专项", minutes: 90 },
+      { id: `${id}-basis-recall`, subject: "basis", title: "经济基础易混点回顾", detail: "主体、工具、条件和期限做对比", minutes: 30 },
     ],
     3: [
-      {
-        id: `w${week}-wed-basis`,
-        subject: "basis",
-        title: plan.basis,
-        detail: "继续新课＋易混点对比",
-        minutes: 90,
-      },
-      {
-        id: `w${week}-wed-memory`,
-        subject: "basis",
-        title: "高频考点滚动背诵",
-        detail: "数字、主体、条件各过一遍",
-        minutes: 25,
-      },
+      { id: `${id}-basis-drill`, subject: "basis", title: `${plan.basis}｜专题训练`, detail: "完成30道题并按概念、计算、审题归因", minutes: 90 },
+      { id: `${id}-basis-map`, subject: "basis", title: "主体与部门关系图", detail: "画出本专题涉及主体、职能、权利和传导关系", minutes: 30 },
     ],
     4: [
-      {
-        id: `w${week}-thu-building`,
-        subject: "building",
-        title: plan.building,
-        detail: "继续新课＋计算题专项",
-        minutes: 90,
-      },
-      {
-        id: `w${week}-thu-formula`,
-        subject: "building",
-        title: "公式场景辨析",
-        detail: "说清何时用、单位是什么",
-        minutes: 25,
-      },
+      { id: `${id}-building-case`, subject: "building", title: `${plan.building}｜案例训练`, detail: "先判断主体和程序，再选择公式并计算", minutes: 90 },
+      { id: `${id}-formula`, subject: "building", title: "公式与程序默写", detail: "写明适用条件、单位、顺序和常见陷阱", minutes: 30 },
     ],
     5: [
-      {
-        id: `w${week}-fri-errors`,
-        subject: "basis",
-        title: "本周错题重做",
-        detail: "经济基础与专业课各20分钟",
-        minutes: 40,
-      },
-      {
-        id: `w${week}-fri-review`,
-        subject: "building",
-        title: "完成本周知识回顾",
-        detail: "对照周目标查漏补缺",
-        minutes: 45,
-      },
+      { id: `${id}-errors`, subject: "basis", title: "双科错题重做", detail: "遮住答案重做，只保留仍会犯错的题", minutes: 60 },
+      { id: `${id}-acceptance`, subject: "building", title: "本周专题验收", detail: plan.target, minutes: 30 },
     ],
     6: [
-      {
-        id: `w${week}-sat-deep`,
-        subject: "basis",
-        title: "经济基础深度学习",
-        detail: "新课、刷题、复盘连续完成",
-        minutes: 120,
-      },
-      {
-        id: `w${week}-sat-pro`,
-        subject: "building",
-        title: "专业课巩固",
-        detail: "章节题或综合案例",
-        minutes: 60,
-      },
+      { id: `${id}-basis-deep`, subject: "basis", title: `${plan.basis}｜综合训练`, detail: "限时训练、订正和知识链复述连续完成", minutes: 120 },
+      { id: `${id}-building-review`, subject: "building", title: "专业课案例回炉", detail: plan.building, minutes: 60 },
     ],
     0: [
-      {
-        id: `w${week}-sun-pro`,
-        subject: "building",
-        title: "专业课深度学习",
-        detail: "新课、计算、复盘连续完成",
-        minutes: 120,
-      },
-      {
-        id: `w${week}-sun-plan`,
-        subject: "basis",
-        title: "经济基础回顾＋下周计划",
-        detail: "整理错题并拆解下一周任务",
-        minutes: 90,
-      },
+      { id: `${id}-building-deep`, subject: "building", title: `${plan.building}｜深度训练`, detail: "计算、程序和案例完整走一遍", minutes: 120 },
+      { id: `${id}-weekly-review`, subject: "basis", title: "周复盘与下周计划", detail: plan.target, minutes: 60 },
     ],
   };
+  return templates[weekday];
+}
 
-  return templates[day];
+function mockTasks(
+  studyDay: number,
+  weekday: number,
+  plan: (typeof weeklyPlan)[number],
+): StudyTask[] {
+  const id = `d${studyDay}`;
+  const templates: Record<number, StudyTask[]> = {
+    1: [{ id: `${id}-basis-mock`, subject: "basis", title: "经济基础限时套卷", detail: plan.basis, minutes: 140 }],
+    2: [
+      { id: `${id}-basis-review`, subject: "basis", title: "经济基础整卷复盘", detail: "统计知识漏洞、审题失误和时间分配", minutes: 90 },
+      { id: `${id}-building-warmup`, subject: "building", title: "专业课公式热身", detail: "公式场景、单位和计算器操作", minutes: 30 },
+    ],
+    3: [{ id: `${id}-building-mock`, subject: "building", title: "专业课限时套卷", detail: plan.building, minutes: 140 }],
+    4: [
+      { id: `${id}-building-review`, subject: "building", title: "专业课整卷复盘", detail: "按主体、程序、公式和案例拆解错因", minutes: 90 },
+      { id: `${id}-basis-choice`, subject: "basis", title: "经济基础多选题策略", detail: "练习保守选择和不确定项取舍", minutes: 30 },
+    ],
+    5: [{ id: `${id}-weakness`, subject: "basis", title: "双科薄弱专题补洞", detail: "只处理本周套卷暴露的前三个问题", minutes: 90 }],
+    6: [
+      { id: `${id}-combined`, subject: "basis", title: "双科连考或补充套卷", detail: "模拟真实机考节奏，中途不查资料", minutes: 180 },
+    ],
+    0: [
+      { id: `${id}-weekly-errors`, subject: "building", title: "错题二次作答", detail: "隔离答案重新作答并说明每个选项", minutes: 90 },
+      { id: `${id}-weekly-score`, subject: "basis", title: "周成绩复盘", detail: plan.target, minutes: 45 },
+    ],
+  };
+  return templates[weekday];
+}
+
+function sprintTasks(
+  studyDay: number,
+  weekday: number,
+  plan: (typeof weeklyPlan)[number],
+): StudyTask[] {
+  const id = `d${studyDay}`;
+  const primaryBuilding = weekday === 2 || weekday === 4 || weekday === 0;
+  const primary: SubjectKey = primaryBuilding ? "building" : "basis";
+  const topic = primaryBuilding ? plan.building : plan.basis;
+  const isWeekend = weekday === 0 || weekday === 6;
+  return [
+    {
+      id: `${id}-sprint-main`,
+      subject: primary,
+      title: topic,
+      detail: "只看高频清单、错题和已做过的典型题，不再扩展新资料",
+      minutes: isWeekend ? 90 : 60,
+    },
+    {
+      id: `${id}-sprint-recall`,
+      subject: primaryBuilding ? "basis" : "building",
+      title: "闭书轻量回顾",
+      detail: weekday === 6 ? plan.target : "复述主体、期限、公式场景和易错边界",
+      minutes: isWeekend ? 45 : 30,
+    },
+  ];
+}
+
+function buildAdaptivePlan(
+  now: Date,
+  examDateValue: string,
+  planStartValue: string,
+): AdaptivePlan {
+  const planStart = parseLocalDate(planStartValue);
+  const examDate = parseLocalDate(examDateValue);
+  const totalDays = Math.max(0, calendarDaysBetween(planStart, examDate));
+  const tooLate = totalDays < MIN_CRAM_DAYS;
+  const cram = !tooLate && totalDays < MIN_PLAN_DAYS;
+  const signature = `${planStartValue}-${examDateValue}`;
+  const studyDay =
+    now < planStart
+      ? 0
+      : Math.max(1, Math.min(Math.max(totalDays, 1), calendarDaysBetween(planStart, now) + 1));
+
+  if (tooLate) {
+    return {
+      totalDays,
+      studyDay,
+      phase: "临考抢救",
+      phaseIndex: 5,
+      phaseDay: studyDay,
+      phaseDays: [0, 0, 0, 0],
+      referenceWeek: 15,
+      cram: false,
+      tooLate: true,
+      tasks: lastResortTasks(now, signature),
+    };
+  }
+
+  if (cram) {
+    return {
+      totalDays,
+      studyDay,
+      phase: "抱佛脚",
+      phaseIndex: 4,
+      phaseDay: studyDay,
+      phaseDays: [0, 0, 0, 0],
+      referenceWeek: 15,
+      cram: true,
+      tooLate: false,
+      tasks: cramTasks(now, signature),
+    };
+  }
+
+  const phaseDays = allocatePhaseDays(totalDays);
+  const [firstPassDays, reinforcementDays, mockDays] = phaseDays;
+  const boundaries = [
+    firstPassDays,
+    firstPassDays + reinforcementDays,
+    firstPassDays + reinforcementDays + mockDays,
+    totalDays,
+  ];
+  const phaseIndex = boundaries.findIndex((end) => studyDay <= end);
+  const normalizedPhaseIndex = Math.max(0, phaseIndex);
+  const phaseStart = normalizedPhaseIndex === 0 ? 1 : boundaries[normalizedPhaseIndex - 1] + 1;
+  const phaseDay = Math.max(1, studyDay - phaseStart + 1);
+  let referenceWeek = 1;
+  let tasks: StudyTask[];
+
+  if (studyDay === 0) {
+    tasks = [
+      { id: `p${signature}-launch-outline`, subject: "basis", title: "浏览两科教材目录", detail: "标记熟悉、陌生、计算和主体程序类章节", minutes: 35 },
+      { id: `p${signature}-launch-test`, subject: "building", title: "完成一次摸底小测", detail: "不用在意分数，只定位薄弱点", minutes: 45 },
+      { id: `p${signature}-launch-system`, subject: "basis", title: "准备错题与公式记录", detail: "只记错因、公式场景和易混项", minutes: 25 },
+    ];
+  } else if (normalizedPhaseIndex === 0) {
+    tasks = buildFirstPassSchedule(firstPassDays, planStart, signature).get(studyDay) ?? [];
+    referenceWeek = Math.min(7, Math.max(1, Math.ceil((studyDay * 7) / firstPassDays)));
+  } else {
+    const weekday = now.getDay();
+    const referenceGroups = [
+      weeklyPlan.slice(7, 11),
+      weeklyPlan.slice(11, 13),
+      weeklyPlan.slice(13, 15),
+    ];
+    const group = referenceGroups[normalizedPhaseIndex - 1];
+    const phaseLength = phaseDays[normalizedPhaseIndex];
+    const groupIndex = Math.min(
+      group.length - 1,
+      Math.floor(((phaseDay - 1) * group.length) / phaseLength),
+    );
+    const reference = group[groupIndex];
+    referenceWeek = reference.week;
+    const phaseTasks =
+      normalizedPhaseIndex === 1
+        ? reinforcementTasks(studyDay, weekday, reference)
+        : normalizedPhaseIndex === 2
+          ? mockTasks(studyDay, weekday, reference)
+          : sprintTasks(studyDay, weekday, reference);
+    tasks = phaseTasks.map((task) => ({
+      ...task,
+      id: `p${signature}-${task.id}`,
+    }));
+  }
+
+  return {
+    totalDays,
+    studyDay,
+    phase: phaseDefinitions[normalizedPhaseIndex].name,
+    phaseIndex: normalizedPhaseIndex,
+    phaseDay,
+    phaseDays,
+    referenceWeek,
+    cram: false,
+    tooLate: false,
+    tasks,
+  };
 }
 
 function formatMinutes(minutes: number) {
@@ -486,6 +873,9 @@ export default function Home() {
   const [logs, setLogs] = useState<StudyLog[]>([]);
   const [notes, setNotes] = useState<WeakNote[]>([]);
   const [examDate, setExamDate] = useState("2026-11-15");
+  const [planStart, setPlanStart] = useState(() =>
+    localDateString(new Date(Math.max(STUDY_START.getTime(), Date.now()))),
+  );
   const [planFilter, setPlanFilter] = useState<"all" | SubjectKey>("all");
   const [logSubject, setLogSubject] = useState<SubjectKey>("basis");
   const [logMinutes, setLogMinutes] = useState(60);
@@ -499,13 +889,17 @@ export default function Home() {
   const [chapterPart, setChapterPart] = useState("全部");
   const [chapterSearch, setChapterSearch] = useState("");
 
-  const studyDay = getStudyDay(now);
-  const currentWeek = getCurrentWeek(now);
-  const currentPlan = weeklyPlan[currentWeek - 1];
-  const todayTasks = useMemo(
-    () => getDailyTasks(now, currentWeek),
-    [now, currentWeek],
+  const adaptivePlan = useMemo(
+    () => buildAdaptivePlan(now, examDate, planStart),
+    [now, examDate, planStart],
   );
+  const studyDay = adaptivePlan.studyDay;
+  const currentWeek = adaptivePlan.referenceWeek;
+  const planWeek = Math.max(1, Math.ceil(Math.max(studyDay, 1) / 7));
+  const todayTasks = adaptivePlan.tasks;
+  const phaseRanges = adaptivePlan.cram || adaptivePlan.tooLate
+    ? []
+    : dynamicPhaseRanges(adaptivePlan.phaseDays);
   const chapterParts = [
     "全部",
     ...Array.from(
@@ -528,15 +922,20 @@ export default function Home() {
   });
 
   useEffect(() => {
-    try {
-      setChecks(JSON.parse(localStorage.getItem(STORAGE.checks) || "{}"));
-      setLogs(JSON.parse(localStorage.getItem(STORAGE.logs) || "[]"));
-      setNotes(JSON.parse(localStorage.getItem(STORAGE.notes) || "[]"));
-      setExamDate(localStorage.getItem(STORAGE.exam) || "2026-11-15");
-    } catch {
-      // A malformed local record should never block the study plan.
-    }
-    setHydrated(true);
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        setChecks(JSON.parse(localStorage.getItem(STORAGE.checks) || "{}"));
+        setLogs(JSON.parse(localStorage.getItem(STORAGE.logs) || "[]"));
+        setNotes(JSON.parse(localStorage.getItem(STORAGE.notes) || "[]"));
+        setExamDate(localStorage.getItem(STORAGE.exam) || "2026-11-15");
+        const savedPlanStart = localStorage.getItem(STORAGE.planStart);
+        if (savedPlanStart) setPlanStart(savedPlanStart);
+      } catch {
+        // A malformed local record should never block the study plan.
+      }
+      setHydrated(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
@@ -560,6 +959,11 @@ export default function Home() {
   }, [examDate, hydrated]);
 
   useEffect(() => {
+    if (!hydrated) return;
+    localStorage.setItem(STORAGE.planStart, planStart);
+  }, [planStart, hydrated]);
+
+  useEffect(() => {
     if (!timerRunning) return;
     const timer = window.setInterval(() => {
       setTimerSeconds((value) => {
@@ -573,15 +977,32 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [timerRunning]);
 
-  const exam = new Date(`${examDate}T00:00:00+08:00`);
-  const daysLeft = Math.max(
-    0,
-    Math.ceil((exam.getTime() - now.getTime()) / 86400000),
-  );
+  const exam = parseLocalDate(examDate);
+  const daysLeft = Math.max(0, calendarDaysBetween(now, exam));
   const scheduleProgress = Math.min(
     100,
-    Math.max(0, Math.round((studyDay / TOTAL_STUDY_DAYS) * 100)),
+    Math.max(
+      0,
+      Math.round((studyDay / Math.max(adaptivePlan.totalDays, 1)) * 100),
+    ),
   );
+
+  function changeExamDate(value: string) {
+    setExamDate(value);
+    const availableDays = calendarDaysBetween(
+      parseLocalDate(planStart),
+      parseLocalDate(value),
+    );
+    if (availableDays < MIN_CRAM_DAYS) {
+      window.alert(
+        `当前只有 ${Math.max(0, availableDays)} 天，低于 ${MIN_CRAM_DAYS} 天应急下限，连应急计划都来不及了。建议调整考试日期；若仍参加，只保留临考抢救清单。`,
+      );
+    } else if (availableDays < MIN_PLAN_DAYS) {
+      window.alert(
+        `完整复习至少需要 ${MIN_PLAN_DAYS} 天；当前只有 ${Math.max(0, availableDays)} 天，还是抱佛脚吧。已切换为高频考点、公式和真题优先的应急计划。`,
+      );
+    }
+  }
 
   const totalMinutes = logs.reduce((sum, log) => sum + log.minutes, 0);
   const subjectMinutes = {
@@ -668,7 +1089,7 @@ export default function Home() {
         <div className="hero-copy">
           <div className="eyebrow">
             <span>{studyDay === 0 ? "明天 Day 01" : `Day ${pad(studyDay)}`}</span>
-            第 {currentWeek} 周 · {currentPlan.phase}
+            第 {planWeek} 周 · {adaptivePlan.phase}
           </div>
           <h1>
             距离考试还有
@@ -676,48 +1097,51 @@ export default function Home() {
             天
           </h1>
           <p className="hero-lead">
-            第一轮先做到“全部学过”，第二轮再做到“真正掌握”。
-            今天完成下面三件事，就在正确的节奏上。
+            {adaptivePlan.tooLate
+              ? "连应急计划都来不及了：建议调整考试日期；若仍参加，只保留真题摸底和临考抢救清单。"
+              : adaptivePlan.cram
+                ? "完整复习时间不足，还是抱佛脚吧：只抓高频考点、公式、主体期限和近年真题。"
+                : "第一轮先做到“全部学过”，第二轮再做到“真正掌握”。今天按章节负荷完成下面的学习单元，就在正确的节奏上。"}
           </p>
 
           <div className="schedule-progress">
             <div className="progress-label">
-              <span>106天备考进度 · Day 1固定为8月1日</span>
+              <span>{adaptivePlan.totalDays}天动态备考进度 · 本机离线计算</span>
               <strong>{scheduleProgress}%</strong>
             </div>
             <div className="progress-track" aria-label={`备考进度${scheduleProgress}%`}>
               <span style={{ width: `${scheduleProgress}%` }} />
             </div>
             <div className="progress-ends">
-              <span>8月1日 · 启动</span>
+              <span>{planStart} · 计划起点</span>
               <label className="exam-date-setting">
                 目标考试日
                 <input
                   type="date"
                   value={examDate}
-                  min="2026-11-01"
-                  max="2026-11-30"
-                  onChange={(event) => setExamDate(event.target.value)}
+                  min={localDateString(dateAtPlanDay(now, 2))}
+                  onChange={(event) => changeExamDate(event.target.value)}
                 />
               </label>
             </div>
           </div>
 
           <div className="phase-strip" aria-label="备考阶段">
-            {phaseRanges.map((phase, index) => (
+            {adaptivePlan.tooLate ? (
+              <div className="active cram-phase" role="alert">
+                <small>少于 {MIN_CRAM_DAYS} 天</small>
+                <strong>连应急计划都来不及了</strong>
+                <span>建议调整考试日期</span>
+              </div>
+            ) : adaptivePlan.cram ? (
+              <div className="active cram-phase" role="alert">
+                <small>少于 {MIN_PLAN_DAYS} 天</small>
+                <strong>还是抱佛脚吧</strong>
+                <span>高频＋公式＋真题优先</span>
+              </div>
+            ) : phaseRanges.map((phase, index) => (
               <div
-                className={
-                  index ===
-                  (studyDay <= 51
-                    ? 0
-                    : studyDay <= 79
-                      ? 1
-                      : studyDay <= 93
-                        ? 2
-                        : 3)
-                    ? "active"
-                    : ""
-                }
+                className={index === adaptivePlan.phaseIndex ? "active" : ""}
                 key={phase.name}
               >
                 <small>{phase.weeks}</small>
@@ -900,7 +1324,7 @@ export default function Home() {
             <h2>学什么、考什么，逐章展开</h2>
           </div>
           <p>
-            经济基础37章、建筑与房地产12章。点击章节即可查看高频考点；“核心计算”建议至少做三轮题。
+            经济基础37章、建筑与房地产12章。计划按章节工作量拆分学习单元，并标注关联主体、学习类型和建议时长。
           </p>
         </div>
 
@@ -950,7 +1374,9 @@ export default function Home() {
         </div>
 
         <div className="chapter-grid">
-          {filteredChapters.map((chapter) => (
+          {filteredChapters.map((chapter) => {
+            const profile = chapterProfile(chapter);
+            return (
             <details className="chapter-card" key={`${chapter.subject}-${chapter.number}`}>
               <summary>
                 <span className="chapter-index">{pad(chapter.number)}</span>
@@ -979,11 +1405,14 @@ export default function Home() {
                   ))}
                 </ul>
                 <div className="chapter-action">
-                  <span>{chapter.priority === "核心计算" ? "建议：公式默写＋典型题三刷" : "建议：理解框架＋章节题＋1·3·7复习"}</span>
+                  <span>
+                    建议 {profile.minutes} 分钟｜{profile.mode}｜关联主体：{profile.entities}｜完成后按1·3·7天复习
+                  </span>
                 </div>
               </div>
             </details>
-          ))}
+            );
+          })}
         </div>
 
         <p className="chapter-note">
@@ -995,10 +1424,10 @@ export default function Home() {
         <div className="section-intro light">
           <span className="section-number">03</span>
           <div>
-            <p className="section-kicker">106天路线图</p>
-            <h2>从Day 1到Day 106，每周有明确出口</h2>
+            <p className="section-kicker">{adaptivePlan.totalDays}天动态路线图</p>
+            <h2>从Day 1到Day {adaptivePlan.totalDays}，阶段随考试日自动调整</h2>
           </div>
-          <p>Day 1固定为8月1日；11月14日结束高强度学习，考试日前只做轻量回顾。</p>
+          <p>计划从{planStart}起算；周一至周四标准负荷、周五减量、周六日加量，所有规则均在本机离线计算。</p>
         </div>
 
         <div className="plan-toolbar">
@@ -1023,7 +1452,7 @@ export default function Home() {
             </button>
           </div>
           <span>
-            当前：第 {currentWeek} 周 · {currentPlan.phase}
+            当前：第 {planWeek} 周 · {adaptivePlan.phase}
           </span>
         </div>
 
@@ -1036,7 +1465,7 @@ export default function Home() {
             >
               <summary>
                 <span className="week-badge">W{pad(item.week)}</span>
-                <span className="week-date">{item.dates}</span>
+                <span className="week-date">内容批次 W{pad(item.week)} · 动态映射</span>
                 <span className="week-phase">{item.phase}</span>
                 <strong>
                   {planFilter === "basis"

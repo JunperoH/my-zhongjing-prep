@@ -18,6 +18,7 @@ public final class StudyRepository {
     private static final String KEY_LOGS = "study_logs";
     private static final String KEY_NOTES = "wrong_notes";
     private static final String KEY_EXAM_DATE = "exam_date";
+    private static final String KEY_PLAN_START = "plan_start";
 
     private final SharedPreferences preferences;
 
@@ -50,6 +51,20 @@ public final class StudyRepository {
 
     public void setExamDate(LocalDate date) {
         preferences.edit().putString(KEY_EXAM_DATE, date.toString()).apply();
+    }
+
+    public LocalDate getPlanStart() {
+        String value = preferences.getString(KEY_PLAN_START, null);
+        if (value != null) {
+            try {
+                return LocalDate.parse(value);
+            } catch (Exception ignored) {
+            }
+        }
+        LocalDate today = LocalDate.now();
+        LocalDate start = today.isBefore(StudyData.STUDY_START) ? StudyData.STUDY_START : today;
+        preferences.edit().putString(KEY_PLAN_START, start.toString()).apply();
+        return start;
     }
 
     public static final class LogEntry {

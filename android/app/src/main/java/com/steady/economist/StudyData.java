@@ -5,12 +5,18 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class StudyData {
     public static final LocalDate STUDY_START = LocalDate.of(2026, 8, 1);
     public static final LocalDate STUDY_END = LocalDate.of(2026, 11, 14);
     public static final int TOTAL_STUDY_DAYS = 106;
+    public static final int MIN_PLAN_DAYS = 75;
+    public static final int MIN_CRAM_DAYS = 21;
     public static final String BASIS = "basis";
     public static final String BUILDING = "building";
 
@@ -23,6 +29,9 @@ public final class StudyData {
         public final String title;
         public final String priority;
         public final List<String> points;
+        public final int minutes;
+        public final String mode;
+        public final String entities;
 
         Chapter(String subject, int number, String part, String title, String priority, String... points) {
             this.subject = subject;
@@ -31,6 +40,29 @@ public final class StudyData {
             this.title = title;
             this.priority = priority;
             this.points = Collections.unmodifiableList(Arrays.asList(points));
+            this.minutes = chapterMinutes(subject, number, priority);
+            this.mode = studyMode(part, priority);
+            this.entities = relatedEntities(part);
+        }
+    }
+
+    private static final class ChapterState {
+        final Chapter chapter;
+        int assigned;
+        int segment;
+
+        ChapterState(Chapter chapter) {
+            this.chapter = chapter;
+        }
+    }
+
+    private static final class CompletedChapter {
+        final Chapter chapter;
+        final int day;
+
+        CompletedChapter(Chapter chapter, int day) {
+            this.chapter = chapter;
+            this.day = day;
         }
     }
 
@@ -73,9 +105,122 @@ public final class StudyData {
         }
     }
 
+    public static final class AdaptivePlan {
+        public final int totalDays;
+        public final int studyDay;
+        public final String phase;
+        public final int phaseIndex;
+        public final int phaseDay;
+        public final int[] phaseDays;
+        public final int referenceWeek;
+        public final boolean cram;
+        public final boolean tooLate;
+        public final List<Task> tasks;
+
+        AdaptivePlan(int totalDays, int studyDay, String phase, int phaseIndex, int phaseDay,
+                     int[] phaseDays, int referenceWeek, boolean cram, boolean tooLate,
+                     List<Task> tasks) {
+            this.totalDays = totalDays;
+            this.studyDay = studyDay;
+            this.phase = phase;
+            this.phaseIndex = phaseIndex;
+            this.phaseDay = phaseDay;
+            this.phaseDays = phaseDays;
+            this.referenceWeek = referenceWeek;
+            this.cram = cram;
+            this.tooLate = tooLate;
+            this.tasks = Collections.unmodifiableList(tasks);
+        }
+
+        public String phaseSummary() {
+            if (tooLate) return "少于" + MIN_CRAM_DAYS + "天  连应急计划都来不及了\n建议调整考试日期；若仍参加，只看临考抢救清单";
+            if (cram) return "少于" + MIN_PLAN_DAYS + "天  还是抱佛脚吧\n高频考点＋公式＋近年真题优先";
+            int firstEnd = phaseDays[0];
+            int reinforcementEnd = firstEnd + phaseDays[1];
+            int mockEnd = reinforcementEnd + phaseDays[2];
+            return "Day 1—" + firstEnd + "  学完49章\n"
+                + "Day " + (firstEnd + 1) + "—" + reinforcementEnd + "  专题强化\n"
+                + "Day " + (reinforcementEnd + 1) + "—" + mockEnd + "  真题模考\n"
+                + "Day " + (mockEnd + 1) + "—" + totalDays + "  考前冲刺";
+        }
+    }
+
     private static Chapter c(String subject, int number, String part, String title,
                              String priority, String... points) {
         return new Chapter(subject, number, part, title, priority, points);
+    }
+
+    private static String chapterKey(String subject, int number) {
+        return subject + "-" + number;
+    }
+
+    private static String chapterKey(Chapter chapter) {
+        return chapterKey(chapter.subject, chapter.number);
+    }
+
+    private static int chapterMinutes(String subject, int number, String priority) {
+        switch (chapterKey(subject, number)) {
+            case "basis-2": return 120;
+            case "basis-3": return 105;
+            case "basis-7": return 120;
+            case "basis-14": return 120;
+            case "basis-18": return 105;
+            case "basis-20": return 105;
+            case "basis-24": return 105;
+            case "basis-25": return 105;
+            case "basis-26": return 105;
+            case "basis-27": return 120;
+            case "basis-29": return 105;
+            case "basis-31": return 135;
+            case "basis-34": return 105;
+            case "basis-35": return 120;
+            case "basis-36": return 105;
+            case "basis-37": return 105;
+            case "building-1": return 105;
+            case "building-2": return 180;
+            case "building-3": return 120;
+            case "building-4": return 180;
+            case "building-5": return 180;
+            case "building-6": return 135;
+            case "building-7": return 135;
+            case "building-8": return 105;
+            case "building-9": return 105;
+            case "building-10": return 105;
+            case "building-11": return 90;
+            case "building-12": return 105;
+            default:
+                int base = "核心计算".equals(priority) ? 150 : "高频".equals(priority) ? 90 : 75;
+                return base + (BUILDING.equals(subject) ? 15 : 0);
+        }
+    }
+
+    private static String studyMode(String part, String priority) {
+        if ("核心计算".equals(priority)) return "公式推导＋计算训练＋场景判断";
+        switch (part) {
+            case "经济学基础": return "理解＋图形＋计算";
+            case "财政": return "制度对比＋主体程序";
+            case "货币与金融": return "工具辨析＋传导链条";
+            case "统计": return "公式理解＋指标辨析";
+            case "会计": return "规则理解＋报表计算";
+            case "法律": return "权利义务＋主体程序";
+            case "市场与投资": return "案例理解＋投资计算";
+            case "工程管理": return "主体程序＋计算案例";
+            default: return "框架指标＋场景应用";
+        }
+    }
+
+    private static String relatedEntities(String part) {
+        switch (part) {
+            case "经济学基础": return "消费者、生产者与政府";
+            case "财政": return "财政部门、税务机关与各级政府";
+            case "货币与金融": return "中央银行、商业银行与监管机构";
+            case "统计": return "调查者、总体、样本与数据使用者";
+            case "会计": return "会计主体、管理者与报表使用者";
+            case "法律": return "权利人、合同当事人与公司主体";
+            case "市场与投资": return "投资人、建设单位与市场参与方";
+            case "工程管理": return "建设、施工、监理与招投标主体";
+            default: return "建设、设计、施工与运维主体";
+        }
     }
 
     public static final List<Chapter> CHAPTERS = Collections.unmodifiableList(Arrays.asList(
@@ -153,6 +298,209 @@ public final class StudyData {
         w(15, "2026-11-09", "2026-11-14", "Day 101—106", "冲刺", "错题、对比表和高频考点", "公式、流程和典型案例", "11月14日停止高强度刷题，稳定迎考")
     ));
 
+    private static final int[][] FIRST_PASS_DAY_RANGES = {
+        {1, 9}, {10, 16}, {17, 23}, {24, 30}, {31, 37}, {38, 44}, {45, 51}
+    };
+
+    private static final List<List<String>> FIRST_PASS_BATCHES = Arrays.asList(
+        Arrays.asList("basis-1", "basis-2", "building-1", "basis-3", "building-2", "basis-4", "basis-5"),
+        Arrays.asList("basis-6", "basis-7", "building-3", "basis-8", "basis-9", "basis-10"),
+        Arrays.asList("basis-11", "basis-12", "building-4", "basis-13", "basis-14", "basis-15"),
+        Arrays.asList("basis-16", "building-5", "basis-17", "basis-18", "building-6", "basis-19", "basis-20"),
+        Arrays.asList("basis-21", "building-7", "basis-22", "basis-23", "building-8", "basis-24", "basis-25"),
+        Arrays.asList("basis-26", "building-9", "basis-27", "basis-28", "building-10", "basis-29", "basis-30", "basis-31"),
+        Arrays.asList("basis-32", "building-11", "basis-33", "basis-34", "building-12", "basis-35", "basis-36", "basis-37")
+    );
+
+    private static Chapter findChapter(String key) {
+        for (Chapter chapter : CHAPTERS) {
+            if (chapterKey(chapter).equals(key)) return chapter;
+        }
+        throw new IllegalStateException("缺少章节：" + key);
+    }
+
+    private static String chapterLabel(Chapter chapter) {
+        return (BASIS.equals(chapter.subject) ? "经济基础" : "专业") + "第" + chapter.number + "章";
+    }
+
+    private static int baseCapacityForDate(LocalDate date) {
+        int weekday = date.getDayOfWeek().getValue() % 7;
+        if (weekday == 0 || weekday == 6) return 210;
+        if (weekday == 5) return 90;
+        return 120;
+    }
+
+    private static int capacityForStudyDay(int studyDay) {
+        return baseCapacityForDate(STUDY_START.plusDays(studyDay - 1L));
+    }
+
+    private static int[][] scaledBatchRanges(int firstPassDays) {
+        int[][] ranges = new int[FIRST_PASS_DAY_RANGES.length][2];
+        int previousEnd = 0;
+        for (int index = 0; index < FIRST_PASS_DAY_RANGES.length; index++) {
+            int remainingBatches = FIRST_PASS_DAY_RANGES.length - index - 1;
+            int proportionalEnd = Math.round(FIRST_PASS_DAY_RANGES[index][1] * firstPassDays / 51f);
+            int end = index == FIRST_PASS_DAY_RANGES.length - 1
+                ? firstPassDays
+                : Math.max(previousEnd + 1, Math.min(firstPassDays - remainingBatches, proportionalEnd));
+            ranges[index][0] = previousEnd + 1;
+            ranges[index][1] = end;
+            previousEnd = end;
+        }
+        return ranges;
+    }
+
+    private static int batchIndexForDay(int studyDay, int[][] ranges) {
+        for (int index = 0; index < ranges.length; index++) {
+            if (studyDay >= ranges[index][0] && studyDay <= ranges[index][1]) {
+                return index;
+            }
+        }
+        throw new IllegalArgumentException("第一轮日期超出范围：" + studyDay);
+    }
+
+    private static Map<Integer, List<Task>> buildFirstPassSchedule() {
+        return buildFirstPassSchedule(STUDY_START, 51, "106");
+    }
+
+    private static Map<Integer, List<Task>> buildFirstPassSchedule(
+        LocalDate planStart, int firstPassDays, String signature
+    ) {
+        List<List<String>> scheduleBatches;
+        int[][] batchRanges;
+        if (firstPassDays < 51) {
+            List<String> allChapters = new ArrayList<>();
+            for (List<String> batch : FIRST_PASS_BATCHES) allChapters.addAll(batch);
+            scheduleBatches = Collections.singletonList(allChapters);
+            batchRanges = new int[][] {{1, firstPassDays}};
+        } else {
+            scheduleBatches = FIRST_PASS_BATCHES;
+            batchRanges = scaledBatchRanges(firstPassDays);
+        }
+        List<List<ChapterState>> batchStates = new ArrayList<>();
+        for (List<String> batch : scheduleBatches) {
+            List<ChapterState> states = new ArrayList<>();
+            for (String key : batch) states.add(new ChapterState(findChapter(key)));
+            batchStates.add(states);
+        }
+
+        Map<Integer, List<Task>> schedule = new HashMap<>();
+        List<CompletedChapter> completed = new ArrayList<>();
+
+        for (int day = 1; day <= firstPassDays; day++) {
+            int batchIndex = batchIndexForDay(day, batchRanges);
+            List<ChapterState> states = batchStates.get(batchIndex);
+            int cursor = 0;
+            while (cursor < states.size() && states.get(cursor).assigned == states.get(cursor).chapter.minutes) cursor++;
+            List<CompletedChapter> due = new ArrayList<>();
+            for (CompletedChapter item : completed) {
+                int gap = day - item.day;
+                if (gap == 1 || gap == 3 || gap == 7) due.add(item);
+            }
+
+            int reviewMinutes = due.isEmpty() ? 0 : 15;
+            int batchMinutes = 0;
+            for (ChapterState state : states) batchMinutes += state.chapter.minutes;
+            int batchBaseCapacity = 0;
+            for (int batchDay = batchRanges[batchIndex][0]; batchDay <= batchRanges[batchIndex][1]; batchDay++) {
+                batchBaseCapacity += baseCapacityForDate(planStart.plusDays(batchDay - 1L));
+            }
+            int batchDayCount = batchRanges[batchIndex][1] - batchRanges[batchIndex][0] + 1;
+            double intensity = firstPassDays >= 51 ? 1d : Math.max(1d,
+                ((batchMinutes + batchDayCount * 20) * 1.12d) / batchBaseCapacity);
+            int dayCapacity = (int) Math.ceil(
+                baseCapacityForDate(planStart.plusDays(day - 1L)) * intensity / 5d) * 5;
+            int remaining = dayCapacity - reviewMinutes;
+            List<Task> tasks = new ArrayList<>();
+            String anchorSubject = null;
+
+            while (cursor < states.size() && remaining >= 25) {
+                ChapterState state = states.get(cursor);
+                Chapter chapter = state.chapter;
+                int chapterRemaining = chapter.minutes - state.assigned;
+                int minutes = Math.min(75, Math.min(chapterRemaining, remaining));
+                int remainderAfter = chapterRemaining - minutes;
+                if (remainderAfter > 0 && remainderAfter < 25) {
+                    int adjusted = chapterRemaining - 25;
+                    if (adjusted >= 25 && adjusted <= remaining) minutes = adjusted;
+                    else break;
+                }
+                if (minutes < 25) break;
+
+                int pointStart = state.assigned * chapter.points.size() / chapter.minutes;
+                state.assigned += minutes;
+                state.segment++;
+                boolean completedNow = state.assigned == chapter.minutes;
+                int pointEnd = Math.max(pointStart + 1,
+                    (int) Math.ceil(state.assigned * chapter.points.size() / (double) chapter.minutes));
+                String suffix;
+                if (state.segment == 1 && completedNow) suffix = "";
+                else if (state.segment == 1) suffix = "（上）";
+                else if (completedNow) suffix = "（收尾）";
+                else suffix = "（续）";
+                tasks.add(new Task(
+                    "p" + signature + "-d" + day + "-" + chapterKey(chapter) + "-u" + state.segment,
+                    chapter.subject,
+                    chapterLabel(chapter) + " " + chapter.title + suffix,
+                    chapter.mode + "｜关联主体：" + chapter.entities + "｜"
+                        + String.join("；", chapter.points.subList(pointStart, pointEnd)),
+                    minutes
+                ));
+                anchorSubject = chapter.subject;
+                remaining -= minutes;
+                if (completedNow) {
+                    completed.add(new CompletedChapter(chapter, day));
+                    cursor++;
+                }
+            }
+
+            if (!due.isEmpty()) {
+                List<String> labels = new ArrayList<>();
+                Set<String> subjects = new HashSet<>();
+                for (CompletedChapter item : due) {
+                    labels.add(chapterLabel(item.chapter));
+                    subjects.add(item.chapter.subject);
+                }
+                String subject = subjects.size() == 1 ? due.get(0).chapter.subject : BASIS;
+                tasks.add(new Task(
+                    "p" + signature + "-d" + day + "-spaced-review",
+                    subject,
+                    "1·3·7 回顾：" + String.join("、", labels),
+                    "闭书复述框架，再核对主体、条件、程序和公式场景",
+                    reviewMinutes
+                ));
+            }
+
+            if (remaining >= 20) {
+                boolean unfinished = cursor < states.size();
+                tasks.add(new Task(
+                    "p" + signature + "-d" + day + "-practice",
+                    anchorSubject == null ? BASIS : anchorSubject,
+                    unfinished ? "当日章节题巩固" : "本周章节查漏补缺",
+                    unfinished ? "完成对应章节题，记录错因而不是抄题" : "对照本周章节清单补齐薄弱点，未掌握内容进入错题回炉",
+                    Math.min(remaining, 40)
+                ));
+            }
+
+            schedule.put(day, Collections.unmodifiableList(tasks));
+            if (day == batchRanges[batchIndex][1]) {
+                for (ChapterState state : states) {
+                    if (state.assigned != state.chapter.minutes) {
+                        throw new IllegalStateException("第" + (batchIndex + 1) + "周章节未能按时完成："
+                            + chapterLabel(state.chapter) + " " + state.assigned + "/" + state.chapter.minutes + "分钟");
+                    }
+                }
+            }
+        }
+
+        if (completed.size() != CHAPTERS.size()) {
+            throw new IllegalStateException("第一轮章节未能在 Day " + firstPassDays + " 前完成");
+        }
+        return Collections.unmodifiableMap(schedule);
+    }
+
+    private static final Map<Integer, List<Task>> FIRST_PASS_SCHEDULE = buildFirstPassSchedule();
+
     public static int studyDay(LocalDate date) {
         if (date.isBefore(STUDY_START)) return 0;
         if (date.isAfter(STUDY_END)) return TOTAL_STUDY_DAYS;
@@ -166,53 +514,215 @@ public final class StudyData {
         return date.isBefore(STUDY_START) ? WEEKS.get(0) : WEEKS.get(WEEKS.size() - 1);
     }
 
-    public static List<Task> tasksFor(LocalDate date) {
+    private static List<Task> reinforcementTasks(int day, int weekday, WeekPlan week) {
         List<Task> tasks = new ArrayList<>();
-        WeekPlan week = currentWeek(date);
-        if (date.isBefore(STUDY_START)) {
-            tasks.add(new Task("launch-outline", BASIS, "浏览两科教材目录", "标记熟悉、陌生和计算类章节", 35));
-            tasks.add(new Task("launch-test", BUILDING, "完成一次摸底小测", "不用在意分数，只定位薄弱点", 45));
-            tasks.add(new Task("launch-system", BASIS, "准备错题与公式记录", "只记错因、公式场景和易混项", 25));
-            return tasks;
-        }
-        if (date.equals(STUDY_START)) {
-            tasks.add(new Task("day1-basis-1", BASIS, "第1章 社会主义基本经济制度", "精读框架＋章节题20道", 75));
-            tasks.add(new Task("day1-basis-2", BASIS, "第2章 供需与均衡价格（上）", "掌握曲线移动与均衡价格", 70));
-            tasks.add(new Task("day1-building-1", BUILDING, "专业第1章 建筑与房地产市场（上）", "梳理市场主体、运行机制与实施模式", 55));
-            return tasks;
-        }
-        int weekday = date.getDayOfWeek().getValue();
-        String prefix = "w" + week.week + "-d" + studyDay(date);
+        String id = "d" + day;
         switch (weekday) {
             case 1:
-                tasks.add(new Task(prefix + "-basis", BASIS, week.basis, "新课60分钟＋章节题20道", 100));
-                tasks.add(new Task(prefix + "-review", BUILDING, "复习专业课错题", "只看错因，再做一遍", 20));
+                tasks.add(new Task(id + "-basis-topic", BASIS, week.basis, "按知识链重组考点，先闭书输出再做专题题", 90));
+                tasks.add(new Task(id + "-building-recall", BUILDING, "专业课1·3·7回顾", "核对公式场景、单位和责任主体", 30));
                 break;
             case 2:
-                tasks.add(new Task(prefix + "-building", BUILDING, week.building, "新课60分钟＋章节题20道", 100));
-                tasks.add(new Task(prefix + "-recall", BASIS, "经济基础3日回顾", "闭书复述框架和关键词", 20));
+                tasks.add(new Task(id + "-building-topic", BUILDING, week.building, "案例拆解＋计算或程序题专项", 90));
+                tasks.add(new Task(id + "-basis-recall", BASIS, "经济基础易混点回顾", "主体、工具、条件和期限做对比", 30));
                 break;
             case 3:
-                tasks.add(new Task(prefix + "-basis", BASIS, week.basis, "继续新课＋易混点对比", 90));
-                tasks.add(new Task(prefix + "-memory", BASIS, "高频考点滚动背诵", "数字、主体、条件各过一遍", 25));
+                tasks.add(new Task(id + "-basis-drill", BASIS, week.basis + "｜专题训练", "完成30道题并按概念、计算、审题归因", 90));
+                tasks.add(new Task(id + "-basis-map", BASIS, "主体与部门关系图", "画出本专题涉及主体、职能、权利和传导关系", 30));
                 break;
             case 4:
-                tasks.add(new Task(prefix + "-building", BUILDING, week.building, "继续新课＋计算题专项", 90));
-                tasks.add(new Task(prefix + "-formula", BUILDING, "公式场景辨析", "说清何时用、单位是什么", 25));
+                tasks.add(new Task(id + "-building-case", BUILDING, week.building + "｜案例训练", "先判断主体和程序，再选择公式并计算", 90));
+                tasks.add(new Task(id + "-formula", BUILDING, "公式与程序默写", "写明适用条件、单位、顺序和常见陷阱", 30));
                 break;
             case 5:
-                tasks.add(new Task(prefix + "-errors", BASIS, "本周错题重做", "两科各20分钟", 40));
-                tasks.add(new Task(prefix + "-review", BUILDING, "完成本周知识回顾", week.target, 45));
+                tasks.add(new Task(id + "-errors", BASIS, "双科错题重做", "遮住答案重做，只保留仍会犯错的题", 60));
+                tasks.add(new Task(id + "-acceptance", BUILDING, "本周专题验收", week.target, 30));
                 break;
             case 6:
-                tasks.add(new Task(prefix + "-basis", BASIS, "经济基础深度学习", week.basis, 120));
-                tasks.add(new Task(prefix + "-building", BUILDING, "专业课巩固", week.building, 60));
+                tasks.add(new Task(id + "-basis-deep", BASIS, week.basis + "｜综合训练", "限时训练、订正和知识链复述连续完成", 120));
+                tasks.add(new Task(id + "-building-review", BUILDING, "专业课案例回炉", week.building, 60));
                 break;
             default:
-                tasks.add(new Task(prefix + "-building", BUILDING, "专业课深度学习", week.building, 120));
-                tasks.add(new Task(prefix + "-plan", BASIS, "经济基础回顾＋下周计划", week.target, 90));
+                tasks.add(new Task(id + "-building-deep", BUILDING, week.building + "｜深度训练", "计算、程序和案例完整走一遍", 120));
+                tasks.add(new Task(id + "-weekly-review", BASIS, "周复盘与下周计划", week.target, 60));
         }
         return tasks;
+    }
+
+    private static List<Task> mockTasks(int day, int weekday, WeekPlan week) {
+        List<Task> tasks = new ArrayList<>();
+        String id = "d" + day;
+        switch (weekday) {
+            case 1:
+                tasks.add(new Task(id + "-basis-mock", BASIS, "经济基础限时套卷", week.basis, 140));
+                break;
+            case 2:
+                tasks.add(new Task(id + "-basis-review", BASIS, "经济基础整卷复盘", "统计知识漏洞、审题失误和时间分配", 90));
+                tasks.add(new Task(id + "-building-warmup", BUILDING, "专业课公式热身", "公式场景、单位和计算器操作", 30));
+                break;
+            case 3:
+                tasks.add(new Task(id + "-building-mock", BUILDING, "专业课限时套卷", week.building, 140));
+                break;
+            case 4:
+                tasks.add(new Task(id + "-building-review", BUILDING, "专业课整卷复盘", "按主体、程序、公式和案例拆解错因", 90));
+                tasks.add(new Task(id + "-basis-choice", BASIS, "经济基础多选题策略", "练习保守选择和不确定项取舍", 30));
+                break;
+            case 5:
+                tasks.add(new Task(id + "-weakness", BASIS, "双科薄弱专题补洞", "只处理本周套卷暴露的前三个问题", 90));
+                break;
+            case 6:
+                tasks.add(new Task(id + "-combined", BASIS, "双科连考或补充套卷", "模拟真实机考节奏，中途不查资料", 180));
+                break;
+            default:
+                tasks.add(new Task(id + "-weekly-errors", BUILDING, "错题二次作答", "隔离答案重新作答并说明每个选项", 90));
+                tasks.add(new Task(id + "-weekly-score", BASIS, "周成绩复盘", week.target, 45));
+        }
+        return tasks;
+    }
+
+    private static List<Task> sprintTasks(int day, int weekday, WeekPlan week) {
+        List<Task> tasks = new ArrayList<>();
+        String id = "d" + day;
+        boolean primaryBuilding = weekday == 2 || weekday == 4 || weekday == 0;
+        boolean weekend = weekday == 0 || weekday == 6;
+        String primary = primaryBuilding ? BUILDING : BASIS;
+        String topic = primaryBuilding ? week.building : week.basis;
+        tasks.add(new Task(id + "-sprint-main", primary, topic,
+            "只看高频清单、错题和已做过的典型题，不再扩展新资料", weekend ? 90 : 60));
+        tasks.add(new Task(id + "-sprint-recall", primaryBuilding ? BASIS : BUILDING, "闭书轻量回顾",
+            weekday == 6 ? week.target : "复述主体、期限、公式场景和易错边界", weekend ? 45 : 30));
+        return tasks;
+    }
+
+    private static int[] allocatePhaseDays(int totalDays) {
+        int firstPass = Math.round(totalDays * 51f / TOTAL_STUDY_DAYS);
+        int reinforcement = Math.round(totalDays * 28f / TOTAL_STUDY_DAYS);
+        int mock = Math.round(totalDays * 14f / TOTAL_STUDY_DAYS);
+        return new int[] {firstPass, reinforcement, mock,
+            totalDays - firstPass - reinforcement - mock};
+    }
+
+    private static List<Task> cramTasks(LocalDate date, String signature) {
+        int weekday = date.getDayOfWeek().getValue() % 7;
+        boolean weekend = weekday == 0 || weekday == 6;
+        boolean friday = weekday == 5;
+        boolean primaryBuilding = weekday == 0 || weekday == 2 || weekday == 4;
+        String primary = primaryBuilding ? BUILDING : BASIS;
+        String secondary = primaryBuilding ? BASIS : BUILDING;
+        int mainMinutes = weekend ? 90 : friday ? 50 : 70;
+        int reviewMinutes = weekend ? 75 : friday ? 30 : 45;
+        String id = "cram-" + signature + "-" + date;
+        List<Task> tasks = new ArrayList<>();
+        tasks.add(new Task(id + "-main", primary,
+            primaryBuilding ? "专业课高频计算与程序速攻" : "经济基础高频考点速攻",
+            "只抓高频章节、必背主体期限和最常考公式，不再追求完整覆盖", mainMinutes));
+        tasks.add(new Task(id + "-review", secondary, "真题错项与公式清单回炉",
+            "先做近年真题，再按错因回看对应考点；不会的内容当天闭环", reviewMinutes));
+        if (weekend) {
+            tasks.add(new Task(id + "-mock", primary, "限时半套卷或案例串练",
+                "用考试节奏训练取舍，完成后只复盘高价值错误", 45));
+        }
+        return tasks;
+    }
+
+    private static List<Task> lastResortTasks(LocalDate date, String signature) {
+        String id = "last-resort-" + signature + "-" + date;
+        return Arrays.asList(
+            new Task(id + "-mock", BASIS, "先做一套近年真题，判断是否继续参考",
+                "严格计时，只确认当前分数、题型和最明显短板；不再制定完整章节计划", 140),
+            new Task(id + "-list", BUILDING, "只保留公式、主体期限与高频错项",
+                "如果仍决定参加，只看能直接换分的清单；建议优先调整考试日期", 45)
+        );
+    }
+
+    private static List<Task> prefixTasks(List<Task> source, String signature) {
+        List<Task> tasks = new ArrayList<>();
+        for (Task task : source) {
+            tasks.add(new Task("p" + signature + "-" + task.id, task.subject,
+                task.title, task.detail, task.minutes));
+        }
+        return tasks;
+    }
+
+    public static AdaptivePlan planFor(LocalDate today, LocalDate planStart, LocalDate examDate) {
+        int totalDays = (int) Math.max(0, ChronoUnit.DAYS.between(planStart, examDate));
+        int studyDay = today.isBefore(planStart)
+            ? 0
+            : Math.max(1, Math.min(Math.max(totalDays, 1),
+                (int) ChronoUnit.DAYS.between(planStart, today) + 1));
+        String signature = planStart + "-" + examDate;
+        if (totalDays < MIN_CRAM_DAYS) {
+            return new AdaptivePlan(totalDays, studyDay, "临考抢救", 5, studyDay,
+                new int[] {0, 0, 0, 0}, 15, false, true,
+                lastResortTasks(today, signature));
+        }
+        if (totalDays < MIN_PLAN_DAYS) {
+            return new AdaptivePlan(totalDays, studyDay, "抱佛脚", 4, studyDay,
+                new int[] {0, 0, 0, 0}, 15, true, false, cramTasks(today, signature));
+        }
+
+        int[] phaseDays = allocatePhaseDays(totalDays);
+        int[] boundaries = {
+            phaseDays[0],
+            phaseDays[0] + phaseDays[1],
+            phaseDays[0] + phaseDays[1] + phaseDays[2],
+            totalDays
+        };
+        int phaseIndex = 0;
+        while (phaseIndex < boundaries.length - 1 && studyDay > boundaries[phaseIndex]) phaseIndex++;
+        int phaseStart = phaseIndex == 0 ? 1 : boundaries[phaseIndex - 1] + 1;
+        int phaseDay = Math.max(1, studyDay - phaseStart + 1);
+        String[] phaseNames = {"系统学习", "强化巩固", "真题模考", "冲刺"};
+        int referenceWeek = 1;
+        List<Task> tasks;
+
+        if (studyDay == 0) {
+            tasks = Arrays.asList(
+                new Task("p" + signature + "-launch-outline", BASIS, "浏览两科教材目录", "标记熟悉、陌生、计算和主体程序类章节", 35),
+                new Task("p" + signature + "-launch-test", BUILDING, "完成一次摸底小测", "不用在意分数，只定位薄弱点", 45),
+                new Task("p" + signature + "-launch-system", BASIS, "准备错题与公式记录", "只记错因、公式场景和易混项", 25)
+            );
+        } else if (phaseIndex == 0) {
+            tasks = new ArrayList<>(buildFirstPassSchedule(planStart, phaseDays[0], signature).get(studyDay));
+            referenceWeek = Math.min(7, Math.max(1,
+                (int) Math.ceil(studyDay * 7d / phaseDays[0])));
+        } else {
+            int groupStart = phaseIndex == 1 ? 7 : phaseIndex == 2 ? 11 : 13;
+            int groupSize = phaseIndex == 1 ? 4 : 2;
+            int groupIndex = Math.min(groupSize - 1,
+                (phaseDay - 1) * groupSize / phaseDays[phaseIndex]);
+            WeekPlan reference = WEEKS.get(groupStart + groupIndex);
+            referenceWeek = reference.week;
+            int weekday = today.getDayOfWeek().getValue() % 7;
+            List<Task> phaseTasks = phaseIndex == 1
+                ? reinforcementTasks(studyDay, weekday, reference)
+                : phaseIndex == 2
+                    ? mockTasks(studyDay, weekday, reference)
+                    : sprintTasks(studyDay, weekday, reference);
+            tasks = prefixTasks(phaseTasks, signature);
+        }
+
+        return new AdaptivePlan(totalDays, studyDay, phaseNames[phaseIndex], phaseIndex,
+            phaseDay, phaseDays, referenceWeek, false, false, tasks);
+    }
+
+    public static List<Task> tasksFor(LocalDate date) {
+        if (date.isBefore(STUDY_START)) {
+            return Arrays.asList(
+                new Task("launch-outline", BASIS, "浏览两科教材目录", "标记熟悉、陌生、计算和主体程序类章节", 35),
+                new Task("launch-test", BUILDING, "完成一次摸底小测", "不用在意分数，只定位薄弱点", 45),
+                new Task("launch-system", BASIS, "准备错题与公式记录", "只记错因、公式场景和易混项", 25)
+            );
+        }
+
+        int day = studyDay(date);
+        if (day <= 51) return new ArrayList<>(FIRST_PASS_SCHEDULE.get(day));
+
+        WeekPlan week = currentWeek(date);
+        int weekday = (6 + day - 1) % 7;
+        if ("强化巩固".equals(week.phase)) return reinforcementTasks(day, weekday, week);
+        if ("真题模考".equals(week.phase)) return mockTasks(day, weekday, week);
+        return sprintTasks(day, weekday, week);
     }
 
     public static void validate() {
@@ -223,6 +733,41 @@ public final class StudyData {
         }
         if (ChronoUnit.DAYS.between(STUDY_START, STUDY_END) + 1 != TOTAL_STUDY_DAYS) {
             throw new IllegalStateException("Study day range is inconsistent");
+        }
+        for (int day = 1; day <= 51; day++) {
+            List<Task> tasks = FIRST_PASS_SCHEDULE.get(day);
+            if (tasks == null || tasks.isEmpty()) {
+                throw new IllegalStateException("First-pass Day " + day + " has no study task");
+            }
+            int plannedMinutes = tasks.stream().mapToInt(task -> task.minutes).sum();
+            if (plannedMinutes > capacityForStudyDay(day)) {
+                throw new IllegalStateException("First-pass Day " + day + " exceeds its study capacity");
+            }
+        }
+        AdaptivePlan minimum = planFor(STUDY_START, STUDY_START,
+            STUDY_START.plusDays(MIN_PLAN_DAYS));
+        if (minimum.cram || minimum.totalDays != MIN_PLAN_DAYS || minimum.tasks.isEmpty()) {
+            throw new IllegalStateException("Minimum adaptive plan boundary is invalid");
+        }
+        AdaptivePlan shortPlan = planFor(STUDY_START, STUDY_START,
+            STUDY_START.plusDays(MIN_PLAN_DAYS - 1L));
+        if (!shortPlan.cram || !"抱佛脚".equals(shortPlan.phase) || shortPlan.tasks.isEmpty()) {
+            throw new IllegalStateException("Cram plan boundary is invalid");
+        }
+        AdaptivePlan minimumCram = planFor(STUDY_START, STUDY_START,
+            STUDY_START.plusDays(MIN_CRAM_DAYS));
+        if (!minimumCram.cram || minimumCram.tooLate || minimumCram.tasks.isEmpty()) {
+            throw new IllegalStateException("Minimum cram plan boundary is invalid");
+        }
+        AdaptivePlan tooShort = planFor(STUDY_START, STUDY_START,
+            STUDY_START.plusDays(MIN_CRAM_DAYS - 1L));
+        if (!tooShort.tooLate || !"临考抢救".equals(tooShort.phase) || tooShort.tasks.isEmpty()) {
+            throw new IllegalStateException("Last-resort boundary is invalid");
+        }
+        AdaptivePlan extended = planFor(STUDY_START, STUDY_START,
+            STUDY_START.plusDays(140));
+        if (extended.cram || extended.phaseDays[0] <= 51 || extended.tasks.isEmpty()) {
+            throw new IllegalStateException("Extended adaptive plan boundary is invalid");
         }
     }
 }

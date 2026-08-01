@@ -329,6 +329,12 @@ summary:focus-visible {
   transform: translateY(-4px);
 }
 
+.phase-strip > .cram-phase {
+  grid-column: 1 / -1;
+  border-color: #d89235;
+  background: #fff1d8;
+}
+
 .phase-strip small,
 .phase-strip strong,
 .phase-strip span {
