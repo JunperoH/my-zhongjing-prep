@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         brandParams.leftMargin = dp(12);
         top.addView(brand, brandParams);
-        brand.addView(label("稳稳上岸", 18, Color.WHITE, Typeface.BOLD));
+        brand.addView(label("中经备考助手", 18, Color.WHITE, Typeface.BOLD));
         brand.addView(label("2026 中级经济师 · 离线学习", 10, Color.rgb(194, 219, 208), Typeface.NORMAL));
 
         TextView local = label("● 仅本机", 10, Color.WHITE, Typeface.BOLD);

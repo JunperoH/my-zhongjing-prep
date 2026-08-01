@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "稳稳上岸"
+rootProject.name = "中经备考助手"
 include(":app")
