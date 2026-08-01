@@ -1,98 +1,115 @@
-# vinext-starter
+# 中经备考助手
 
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
+一款面向 **2026 年中级经济师考试** 的离线学习计划工具，覆盖「经济基础知识」与「建筑与房地产经济」两科。项目同时提供 Web 版和原生 Android 版，帮助考生安排每日任务、查看章节重点、记录学习进度并回顾错题。
 
-## Prerequisites
+![中经备考助手预览](public/og.png)
 
-- Node.js `>=22.13.0`
+## 下载
 
-## Quick Start
+- [下载 Android APK（v1.0.1）](https://github.com/JunperoH/my-zhongjing-prep/releases/download/v1.0.1/zhongjing-prep-v1.0.1.apk)
+- [查看全部 Release](https://github.com/JunperoH/my-zhongjing-prep/releases)
+
+当前 APK 支持 Android 8.0（API 26）及以上系统，包名为 `com.steady.economist`。
+
+> 当前 APK 使用 Android Debug 证书签名，适合个人侧载和功能体验。用于应用商店或长期分发时，建议配置并妥善保管独立的正式签名密钥。
+
+## 主要功能
+
+- **今日计划**：展示考试倒计时、备考天数、周进度和当日学习任务。
+- **任务打卡**：按天完成学习任务，直观看到当天完成情况。
+- **专注计时**：内置 25 分钟专注计时器。
+- **章节地图**：收录经济基础 37 章、建筑与房地产经济 12 章，共 49 章重点内容。
+- **考点检索**：可按科目、模块和关键词筛选章节及高频考点。
+- **15 周路线**：按照 106 天备考周期规划系统学习、强化巩固、真题模考和冲刺阶段。
+- **学习记录**：记录学习时长、刷题数量和正确率，自动汇总两科学习投入。
+- **错题回炉**：维护可勾选的错题复习清单。
+- **本地保存**：学习数据保存在设备本地，无需注册账号。
+
+## 数据与隐私
+
+- Android 版未声明网络权限，可完全离线使用。
+- Android 数据保存在应用私有 `SharedPreferences` 中。
+- Web 版学习数据保存在浏览器本地存储中。
+- 卸载应用、清除应用数据或清理浏览器存储后，本地学习记录可能无法恢复。
+
+## 本地运行 Web 版
+
+### 环境要求
+
+- Node.js `>= 22.13.0`
+- npm
+
+### 启动开发环境
 
 ```bash
 npm install
 npm run dev
+```
+
+### 构建与检查
+
+```bash
 npm run build
+npm run lint
 ```
 
-This starter does not use `wrangler.jsonc`.
+## 构建 Android 版
 
-## Included Shape
+Android 工程位于 `android/` 目录，编译需要 JDK 17 和 Android SDK 34。
 
-- edit site code under `app/`
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
+Windows：
 
-## Workspace Auth Headers
-
-OpenAI workspace sites can read the current user's email from
-`oai-authenticated-user-email`.
-
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
+```powershell
+cd android
+.\gradlew.bat assembleDebug
 ```
 
-## Optional Dispatch-Owned ChatGPT Sign-In
+macOS 或 Linux：
 
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
+```bash
+cd android
+./gradlew assembleDebug
+```
 
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
+生成的 APK 位于：
 
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+```
 
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
+更多 Android 说明见 [`android/README.md`](android/README.md)。
 
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
+## 技术栈
 
-## Useful Commands
+- Web：React 19、TypeScript、Vinext、Vite、Tailwind CSS
+- 数据层：Drizzle ORM，可选接入 Cloudflare D1
+- Android：原生 Java、Android SDK、Gradle Kotlin DSL
 
-- `npm run dev`: start local development
-- `npm run build`: verify the vinext build output
-- `npm test`: build the starter and verify its rendered loading skeleton
-- `npm run db:generate`: generate Drizzle migrations after schema changes
+## 项目结构
 
-## Learn More
+```text
+.
+├─ app/                 Web 页面与样式
+├─ android/             原生 Android 应用
+├─ db/                  Web 数据层与 Schema
+├─ drizzle/             数据库迁移元数据
+├─ public/              Web 静态资源
+├─ tests/               Web 测试
+├─ worker/              Cloudflare Worker 入口
+└─ releases/            本地 APK 发布产物（不纳入 Git）
+```
 
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+## 参与贡献
+
+欢迎提交 Issue 或 Pull Request。提交代码前建议先运行：
+
+```bash
+npm run build
+npm run lint
+```
+
+Android 相关改动请同时执行 `assembleDebug`，确认 APK 可以正常生成。
+
+## 开源许可
+
+本项目采用 [MIT License](LICENSE) 开源。你可以在遵守许可证条款的前提下自由使用、修改和分发本项目。
